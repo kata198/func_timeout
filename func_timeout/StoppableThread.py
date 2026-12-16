@@ -34,23 +34,57 @@ class StoppableThread(threading.Thread):
     '''
 
 
+    def __init__(self, *args, **kwargs):
+        threading.Thread.__init__(self, *args, **kwargs)
+        self._child_threads = []
+        self._child_lock = threading.Lock()
+        self._is_stopping = False
+
+    def _registerChild(self, childThread, stopException=None):
+        with self._child_lock:
+            if self._is_stopping:
+                return False
+            self._child_threads.append((childThread, stopException))
+            return True
+
+    def _unregisterChild(self, childThread):
+        with self._child_lock:
+            self._child_threads = [
+                (t, exc) for (t, exc) in self._child_threads if t is not childThread
+            ]
+
     def _stopThread(self, exception, raiseEvery=2.0):
         '''
             _stopThread - @see StoppableThread.stop
         '''
-        if self.is_alive() is False:
+        with self._child_lock:
+            self._is_stopping = True
+            children = list(self._child_threads)
+
+        alive = self.is_alive()
+        if alive:
+            self._stderr = open(os.devnull, 'w')
+
+            # Create "joining" thread which will raise the provided exception
+            #  on a repeat, until the thread stops.
+            joinThread = JoinThread(self, exception, repeatEvery=raiseEvery)
+
+            # Try to prevent spurrious prints
+            joinThread._stderr = self._stderr
+            joinThread.start()
+            joinThread._stderr = self._stderr
+
+        for childThread, childExc in children:
+            if childThread.is_alive():
+                if not isinstance(childExc, type) and callable(childExc):
+                    childExc = childExc()
+                childThread._stopThread(
+                    childExc if childExc is not None else exception,
+                    raiseEvery,
+                )
+
+        if not alive:
             return True
-
-        self._stderr = open(os.devnull, 'w')
-
-        # Create "joining" thread which will raise the provided exception
-        #  on a repeat, until the thread stops.
-        joinThread = JoinThread(self, exception, repeatEvery=raiseEvery)
-
-        # Try to prevent spurrious prints
-        joinThread._stderr = self._stderr
-        joinThread.start()
-        joinThread._stderr = self._stderr
 
 
     def stop(self, exception, raiseEvery=2.0):

@@ -82,27 +82,60 @@ def func_timeout(timeout, func, args=(), kwargs=None):
     thread = StoppableThread(target=funcwrap, args=(args, kwargs))
     thread.daemon = True
 
-    thread.start()
-    thread.join(timeout)
-
-    stopException = None
-    if thread.is_alive():
-        isStopped = True
-
+    def _make_stop_exception():
         class FunctionTimedOutTempType(FunctionTimedOut):
             def __init__(self):
-                return FunctionTimedOut.__init__(self, '', timeout, func, args, kwargs)
+                return FunctionTimedOut.__init__(
+                    self, '', timeout, func, args, kwargs
+                )
 
-        FunctionTimedOutTemp = type('FunctionTimedOut' + str( hash( "%d_%d_%d_%d" %(id(timeout), id(func), id(args), id(kwargs))) ), FunctionTimedOutTempType.__bases__, dict(FunctionTimedOutTempType.__dict__))
+        return type(
+            'FunctionTimedOut'
+            + str(
+                hash('%d_%d_%d_%d' % (id(timeout), id(func), id(args), id(kwargs)))
+            ),
+            FunctionTimedOutTempType.__bases__,
+            dict(FunctionTimedOutTempType.__dict__),
+        )
 
-        stopException = FunctionTimedOutTemp
-        thread._stopThread(stopException)
+    def _stop_thread():
+        if not thread._is_stopping:
+            thread._stopThread(_make_stop_exception())
         thread.join(min(.1, timeout / 50.0))
-        raise FunctionTimedOut('', timeout, func, args, kwargs)
-    else:
-        # We can still cleanup the thread here..
-        # Still give a timeout... just... cuz..
-        thread.join(.5)
+
+    parentThread = threading.current_thread()
+    isNested = isinstance(parentThread, StoppableThread)
+    if isNested:
+        if not parentThread._registerChild(thread, _make_stop_exception):
+            raise FunctionTimedOut('', timeout, func, args, kwargs)
+
+    try:
+        thread.start()
+        if isNested and parentThread._is_stopping:
+            isStopped = True
+            _stop_thread()
+            raise FunctionTimedOut('', timeout, func, args, kwargs)
+        try:
+            thread.join(timeout)
+        except BaseException:
+            if thread.is_alive():
+                isStopped = True
+                _stop_thread()
+            raise
+
+        if thread.is_alive():
+            isStopped = True
+            _stop_thread()
+            raise FunctionTimedOut('', timeout, func, args, kwargs)
+        else:
+            # We can still cleanup the thread here..
+            # Still give a timeout... just... cuz..
+            thread.join(.5)
+            if isNested and parentThread._is_stopping:
+                raise FunctionTimedOut('', timeout, func, args, kwargs)
+    finally:
+        if isNested:
+            parentThread._unregisterChild(thread)
 
     if exception:
         raise_exception(exception)

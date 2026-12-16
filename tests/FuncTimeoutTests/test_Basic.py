@@ -180,6 +180,39 @@ class TestBasic(object):
 
         # Other forms (providing the function name) are tested elsewhere.
 
+    def test_outerTimeoutStopsInnerThread(self):
+        ticks = []
+        afterCalled = []
+
+        @func_set_timeout(1.2)
+        def myloop(n):
+            for i in range(n):
+                ticks.append(i)
+                time.sleep(0.15)
+
+        def outer():
+            myloop(8)
+            afterCalled.append(True)
+
+        gotException = False
+        try:
+            func_timeout(0.35, outer)
+        except FunctionTimedOut:
+            gotException = True
+
+        assert gotException, 'Expected outer func_timeout to raise FunctionTimedOut'
+        time.sleep(0.2)
+        ticksAfterStop = len(ticks)
+        assert ticksAfterStop < 8
+
+        time.sleep(0.7)
+        assert len(ticks) == ticksAfterStop, (
+            'Expected inner thread to stop when outer func_timeout timed out'
+        )
+        assert not afterCalled, (
+            'Expected outer function not to continue after outer timeout'
+        )
+
 
 
 if __name__ == '__main__':
