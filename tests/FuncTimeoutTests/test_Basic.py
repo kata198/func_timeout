@@ -180,6 +180,47 @@ class TestBasic(object):
 
         # Other forms (providing the function name) are tested elsewhere.
 
+    def test_nestedInnerTimeout(self):
+        called = []
+
+        @func_set_timeout(0.2)
+        def func_1():
+            time.sleep(0.6)
+
+        @func_set_timeout(0.2)
+        def func_2():
+            called.append(True)
+            time.sleep(0.05)
+
+        @func_set_timeout(1.5)
+        def outer():
+            func_1()
+            func_2()
+            return 'completed'
+
+        gotException = False
+        try:
+            outer()
+        except FunctionTimedOut:
+            gotException = True
+
+        assert gotException, (
+            'Expected inner FunctionTimedOut to propagate out of outer func_set_timeout'
+        )
+        assert not called, 'Expected func_2 not to run after func_1 timed out'
+
+        @func_set_timeout(1.5)
+        def outer_handled():
+            try:
+                func_1()
+            except FunctionTimedOut:
+                pass
+            func_2()
+            return 'handled'
+
+        assert outer_handled() == 'handled'
+        assert called == [True]
+
 
 
 if __name__ == '__main__':
