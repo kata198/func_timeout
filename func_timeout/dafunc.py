@@ -66,16 +66,13 @@ def func_timeout(timeout, func, args=(), kwargs=None):
     def funcwrap(args2, kwargs2):
         try:
             ret.append( func(*args2, **kwargs2) )
-        except FunctionTimedOut:
-            # Don't print traceback to stderr if we time out
-            pass
-        except Exception as e:
-            exc_info = sys.exc_info()
+        except (FunctionTimedOut, Exception) as e:
             if isStopped is False:
                 # Assemble the alternate traceback, excluding this function
                 #  from the trace (by going to next frame)
                 # Pytohn3 reads native from __traceback__,
                 # python2 has a different form for "raise"
+                exc_info = sys.exc_info()
                 e.__traceback__ = exc_info[2].tb_next
                 exception.append( e )
 
